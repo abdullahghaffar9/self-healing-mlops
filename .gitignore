@@ -1,2 +1,4 @@
 *.log
-# Webhook Automation Verification Completed
+__pycache__/
+*.pyc
+evaluation_report_*.txt
