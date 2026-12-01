@@ -15,4 +15,5 @@ receivers:
         http_config:
           basic_auth:
             username: 'abdullah'
-            password: '11589a91600701a1cc3907af7a97647a83'
+            # Jenkins API token: set your own value here when deploying (never commit it)
+            password: '<JENKINS_API_TOKEN>'

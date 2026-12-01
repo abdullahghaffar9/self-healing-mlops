@@ -1,87 +1,103 @@
 # Self-Healing MLOps Monitoring System
 
-This project implements an observable, self-healing MLOps deployment for a sentiment-analysis service. It combines a Flask model API, Docker and Kubernetes deployments, Prometheus metrics, Alertmanager notifications, and Grafana monitoring.
+A sentiment-analysis model service that monitors its own prediction confidence and rolls itself back to a stable version when confidence drops. Built as a course project to practise the full loop of MLOps: containerise, test, deploy, monitor, alert and recover automatically.
 
-The repository is designed to demonstrate how model-service health, prediction confidence, drift injection, and recovery behavior can be monitored and validated in a containerized environment.
+## The self-healing loop
 
-## What This Project Demonstrates
-
-- Serves a Hugging Face sentiment-analysis model through a Flask REST API
-- Deploys application instances in Kubernetes with blue/green-style manifests
-- Exposes prediction confidence and request health for monitoring
-- Supports injected model-confidence drift for resilience testing
-- Collects and evaluates runtime metrics with Prometheus
-- Routes alerts through Alertmanager
-- Visualizes application behavior in Grafana
-- Includes scripts and pytest tests for deployment validation
-
-## Repository Structure
-
-```text
-app.py                 Flask application and prediction API
-exporter.py            Prometheus metrics exporter
-templates/             Flask HTML interface
-tests/                 API and UI tests
-k8s/                   Kubernetes deployment, service, and storage manifests
-deployment-green.yml   Green deployment configuration
-service.yml            Kubernetes service configuration
-prometheus.yml         Prometheus scrape configuration
-alert.rules.yml        Prometheus alert rules
-alertmanager.yml       Alertmanager configuration
-Dockerfile             Application container image
-Jenkinsfile            CI/CD pipeline
+```mermaid
+flowchart LR
+    U[User / tests] --> A[Flask API<br/>DistilBERT SST-2]
+    A -- logs confidence --> L[(predictions.log)]
+    X[Exporter<br/>polls every 5 s] --> A
+    X -- prediction_confidence_score --> P[Prometheus]
+    P -- confidence below 0.68 for 1 min --> M[Alertmanager]
+    M -- webhook --> J[Jenkins job<br/>rollback-to-stable]
+    J -- switch Service selector --> G[Green deployment<br/>stable image]
+    P --> D[Grafana dashboard]
 ```
+
+1. **Model service.** `app.py` serves the Hugging Face model `distilbert-base-uncased-finetuned-sst-2-english` through Flask and records the confidence of every prediction.
+2. **Simulated drift.** `POST /inject-drift` scales the reported confidence down to 30-60% of its real value, imitating a model that has started to fail. `POST /reset` restores normal behaviour.
+3. **Metrics.** `exporter.py` polls `/api/latest-confidence` every 5 seconds and exposes it to Prometheus as the gauge `prediction_confidence_score` on port 8000.
+4. **Alerting.** The rule `ModelConfidenceDrift` in `alert.rules.yml` fires when the score stays below **0.68 for one minute**.
+5. **Recovery.** Alertmanager sends the alert to a Jenkins webhook, which runs a `rollback-to-stable` job. That job (configured in Jenkins, not stored in this repository) switches the Kubernetes Service selector from the **blue** deployment (unstable image) to the **green** deployment (stable image). `service.yml` is the green-slot version of the Service.
+
+## CI/CD pipeline
+
+The `Jenkinsfile` runs on every build:
+
+| Stage | What it does |
+|---|---|
+| Fetch | Clean workspace and check out the code |
+| Build and Run | Build the Docker image and wait until `/health` responds |
+| Unit Test | `pytest tests/test_api.py` inside the container (health and prediction endpoints) |
+| UI Test | `pytest tests/test_ui.py`, a headless Selenium test of the web page |
+| Build and Push | Tag and push the image to Docker Hub |
+| Deploy to Minikube | Apply the blue and green deployments, the Service and the log volume claim |
 
 ## API
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `GET` | `/` | Sentiment-analysis web interface |
-| `GET` | `/health` | Service health and model metadata |
-| `POST` | `/predict` | Analyze text and return sentiment and confidence |
-| `GET` | `/api/latest-confidence` | Return the latest recorded confidence |
-| `POST` | `/inject-drift` | Inject reduced confidence for testing |
-| `POST` | `/reset` | Restore normal behavior |
-
-Example prediction request:
+| `GET` | `/` | Web page for entering text |
+| `GET` | `/health` | Status and model version |
+| `POST` | `/predict` | `{"text": "..."}` returns label, confidence and request count |
+| `GET` | `/api/latest-confidence` | Last recorded confidence (read by the exporter) |
+| `POST` | `/inject-drift` | Start simulated drift |
+| `POST` | `/reset` | Stop simulated drift |
 
 ```bash
 curl -X POST http://localhost:5000/predict \
   -H "Content-Type: application/json" \
-  -d '{"text":"The product experience was excellent."}'
+  -d '{"text": "The product experience was excellent."}'
 ```
 
-## Run with Docker
+## Repository structure
+
+```text
+app.py                   Flask model service
+exporter.py              Prometheus exporter for prediction confidence
+templates/index.html     web page
+tests/                   API tests (pytest) and UI test (Selenium)
+Dockerfile               container image
+Jenkinsfile              CI/CD pipeline
+k8s/                     blue and green deployments, Service, log volume claim
+service.yml              Service pointing at the green (stable) slot
+deployment-green.yml     standalone green deployment manifest
+prometheus.yml           scrape configuration
+alert.rules.yml          confidence-drift alert rule
+alertmanager.yml         webhook to the Jenkins rollback job
+validate_deployment.sh   pre-submission checks (configuration values, deployments, Service)
+final_verify.sh          end-to-end test: injects drift and waits for the rollback
+FINAL_EVALUATION_SCRIPT.sh  course grading script
+```
+
+## Running it
+
+**Model service only (Docker)**
 
 ```bash
 docker build -t selfhealing-mlops .
-docker run --rm -p 5000:5000 \
-  -v "$(pwd)/logs:/app/logs" \
-  selfhealing-mlops
+docker run --rm -p 5000:5000 selfhealing-mlops
 ```
 
-The application will be available at `http://localhost:5000`.
+Open `http://localhost:5000`. The first start downloads the model, so it takes a minute.
 
-## Run Locally
+**End-to-end check.** `final_verify.sh` injects drift, sends a prediction and then polls `/health` for up to about 90 seconds until the service reports the stable model version, which shows the rollback happened.
+
+**Tests** (with the service running on port 5000)
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
 pip install -r requirements.txt
-python app.py
+pytest tests/test_api.py
 ```
 
-Run the test suite with:
+The UI test needs Chromium and chromedriver at `/usr/bin`, as in the CI container.
 
-```bash
-pytest -q
-```
+**Full loop.** Running the complete self-healing loop needs Minikube, Prometheus, Alertmanager, Grafana and a Jenkins server with the Generic Webhook Trigger plugin and a `rollback-to-stable` job. Before deploying, replace `<JENKINS_API_TOKEN>` in `alertmanager.yml` with your own Jenkins API token. Never commit real tokens.
 
-## Monitoring and Validation
+## Limitations
 
-- Prometheus configuration: `prometheus.yml`
-- Alert rules: `alert.rules.yml`
-- Alert delivery: `alertmanager.yml`
-- Deployment validation: `validate_deployment.sh`
-- Final verification: `final_verify.sh`
-- Grafana dashboard reference: `Grafana Public Dashboard URL.txt`
+- Drift is simulated by scaling the confidence score, not by real changes in the input data.
+- The rollback job lives in the Jenkins configuration, so the recovery step cannot be reproduced from this repository alone.
+- Hosts and ports in the scripts point at the original course deployment and need changing for a new environment.
