@@ -1,6 +1,8 @@
-# Self-Healing MLOps Monitoring System
+# Self-healing MLOps
 
 A sentiment-analysis model service that monitors its own prediction confidence and rolls itself back to a stable version when confidence drops. Built as a course project to practise the full loop of MLOps: containerise, test, deploy, monitor, alert and recover automatically.
+
+![The model's confidence falls below 0.68, an alert is raised, and traffic moves to the stable version. An animation of the loop, faster than real life](docs/loop.webp)
 
 ## The self-healing loop
 
@@ -67,9 +69,8 @@ deployment-green.yml     standalone green deployment manifest
 prometheus.yml           scrape configuration
 alert.rules.yml          confidence-drift alert rule
 alertmanager.yml         webhook to the Jenkins rollback job
-validate_deployment.sh   pre-submission checks (configuration values, deployments, Service)
 final_verify.sh          end-to-end test: injects drift and waits for the rollback
-FINAL_EVALUATION_SCRIPT.sh  course grading script
+course/                  the scripts it was checked and graded with, kept as they were
 ```
 
 ## Running it
@@ -94,7 +95,7 @@ pytest tests/test_api.py
 
 The UI test needs Chromium and chromedriver at `/usr/bin`, as in the CI container.
 
-**Full loop.** Running the complete self-healing loop needs Minikube, Prometheus, Alertmanager, Grafana and a Jenkins server with the Generic Webhook Trigger plugin and a `rollback-to-stable` job. Before deploying, replace `<JENKINS_API_TOKEN>` in `alertmanager.yml` with your own Jenkins API token. Never commit real tokens.
+**Full loop.** Running the complete self-healing loop needs Minikube, Prometheus, Alertmanager, Grafana and a Jenkins server with the Generic Webhook Trigger plugin and a `rollback-to-stable` job. Before deploying, replace `<WEBHOOK_TOKEN>` and `<JENKINS_API_TOKEN>` in `alertmanager.yml` with your own. Never commit real tokens.
 
 ## Limitations
 

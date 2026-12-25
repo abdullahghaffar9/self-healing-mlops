@@ -11,7 +11,7 @@ route:
 receivers:
   - name: 'jenkins-rollback-webhook' # Must match specified receiver name exactly
     webhook_configs:
-      - url: 'http://54.163.118.202:8080/generic-webhooktrigger/invoke?token=ROLLBACK_83AB79_TOKEN'
+      - url: 'http://54.163.118.202:8080/generic-webhooktrigger/invoke?token=<WEBHOOK_TOKEN>'
         http_config:
           basic_auth:
             username: 'abdullah'
